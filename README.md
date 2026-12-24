@@ -1,75 +1,63 @@
-# LLM Tool Calling Agent – Order Tracking
+# LLM Tool-Calling Support Ticket Agent
 
-## Project Overview
-
-This project demonstrates an AI-powered order tracking assistant built using Python and the Groq API.
-
-The agent understands user questions, identifies when an order lookup is required, calls a Python function to retrieve order details, and generates a natural-language response.
+A Python-based AI support agent built using Groq and an LLM. It processes customer support tickets, classifies their categories, checks order statuses, and evaluates refund eligibility using multiple tools.
 
 ## Features
 
-- AI-powered order tracking.
-- LLM function/tool calling.
-- Python-based order lookup.
-- Handles unknown order IDs.
-- Displays tool calls and results.
+- Classifies tickets into Billing, Shipping, Bug, and Other.
+- Checks order delivery status.
+- Checks refund eligibility using a demo policy.
+- Supports multiple tool calls across conversation rounds.
+- Includes a maximum tool-call round limit for safety.
+- Generates customer support replies.
+- Processes multiple tickets from a JSON file.
 
 ## Technologies Used
 
 - Python
 - Groq API
-- LLM: GPT-OSS 120B
+- LLM: openai/gpt-oss-120b
 - JSON
 - python-dotenv
 
-## How It Works
+## Project Structure
 
-1. The user enters an order-related question.
-2. The LLM identifies the required tool.
-3. The Python function `lookup_order_status()` retrieves the order details.
-4. The tool result is sent back to the LLM.
-5. The AI generates the final response.
+```text
+llm-tool-calling-agent/
+├── main.py
+├── tickets.json
+├── .env
+├── .gitignore
+└── README.md
+```
 
-## Installation and Setup
+## Setup
 
-1. Clone the repository:
+1. Clone the repository.
+2. Install dependencies:
 
-   `git clone https://github.com/monishanaresh12-png/llm-tool-calling-agent.git`
+```bash
+pip install groq python-dotenv
+```
 
-2. Navigate into the project:
+3. Create a `.env` file and add your Groq API key:
 
-   `cd llm-tool-calling-agent`
+```text
+GROQ_API_KEY=your_api_key_here
+```
 
-3. Install dependencies:
+4. Run the application:
 
-   `pip install -r requirements.txt`
+```bash
+python main.py
+```
 
-4. Create a `.env` file in the project directory and add your Groq API key:
+## Safety
 
-   `GROQ_API_KEY=your_api_key_here`
+The agent has a maximum of five tool-call rounds per ticket to prevent excessive tool execution.
 
-5. Run the application:
-
-   `python main.py`
-
-## Sample Order IDs
-
-- A123
-- A124
-- A125
-- A126
-- A127
-- A128
-
-## Learning Outcomes
-
-- Understanding LLM tool calling.
-- Connecting an LLM with Python functions.
-- Working with API responses and JSON.
-- Building a basic AI agent workflow.
+Refund eligibility uses a fictional demonstration policy. It does not process actual refunds or access real customer accounts.
 
 ## Author
 
 Monisha E N
-
-B.Tech Information Technology

@@ -1,0 +1,73 @@
+
+[
+  {
+    "ticket_id": "T001",
+    "subject": "Where is my order?",
+    "body": "I ordered last week but my package has not arrived. Please check the delivery status.",
+    "customer_email": "alice@example.com",
+    "order_id": "A123"
+  },
+  {
+    "ticket_id": "T002",
+    "subject": "Refund request",
+    "body": "I received my order but I want to return it and get my money back.",
+    "customer_email": "bob@example.com",
+    "order_id": "A125"
+  },
+  {
+    "ticket_id": "T003",
+    "subject": "Payment charged twice",
+    "body": "My account was charged twice for the same purchase. Please help me get the extra payment refunded.",
+    "customer_email": "charlie@example.com",
+    "order_id": "A124"
+  },
+  {
+    "ticket_id": "T004",
+    "subject": "Application keeps crashing",
+    "body": "The mobile application crashes whenever I try to open my order history.",
+    "customer_email": "david@example.com",
+    "order_id": null
+  },
+  {
+    "ticket_id": "T005",
+    "subject": "Wrong delivery address",
+    "body": "My package is being sent to my old address. Can you check whether the shipping address can be changed?",
+    "customer_email": "emma@example.com",
+    "order_id": "A126"
+  },
+  {
+    "ticket_id": "T006",
+    "subject": "Refund not received",
+    "body": "My refund was approved but I have not received the money in my bank account.",
+    "customer_email": "frank@example.com",
+    "order_id": "A127"
+  },
+  {
+    "ticket_id": "T007",
+    "subject": "Website login problem",
+    "body": "I cannot log into my account even after resetting my password. The website displays an error.",
+    "customer_email": "grace@example.com",
+    "order_id": null
+  },
+  {
+    "ticket_id": "T008",
+    "subject": "Order cancellation",
+    "body": "I want to cancel my order because I no longer need the product.",
+    "customer_email": "henry@example.com",
+    "order_id": "A128"
+  },
+  {
+    "ticket_id": "T009",
+    "subject": "Product information",
+    "body": "Can you tell me more about the warranty and available product colours?",
+    "customer_email": "isabel@example.com",
+    "order_id": null
+  },
+  {
+    "ticket_id": "T010",
+    "subject": "Charged but order missing",
+    "body": "Money was deducted from my account, but I cannot see the order in my purchase history. Please investigate.",
+    "customer_email": "jack@example.com",
+    "order_id": "Z999"
+  }
+]
