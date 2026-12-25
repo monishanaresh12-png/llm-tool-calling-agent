@@ -129,14 +129,17 @@ def classify_ticket_category(text):
         "double charged"
     ]
 
-    if any(word in text for word in bug_keywords):
-        return "bug"
+    # Priority 1: Billing issues
+    if any(word in text for word in billing_keywords):
+        return "billing"
 
+    # Priority 2: Shipping issues
     if any(word in text for word in shipping_keywords):
         return "shipping"
 
-    if any(word in text for word in billing_keywords):
-        return "billing"
+    # Priority 3: Technical issues
+    if any(word in text for word in bug_keywords):
+        return "bug"
 
     return "other"
 

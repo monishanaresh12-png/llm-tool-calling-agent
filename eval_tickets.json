@@ -1,0 +1,84 @@
+
+[
+  {
+    "ticket_id": "E001",
+    "subject": "Refund request",
+    "body": "I received my order but want to request a refund.",
+    "order_id": "A125",
+    "expected_category": "billing",
+    "expected_policy_topic": "refund"
+  },
+  {
+    "ticket_id": "E002",
+    "subject": "Package delayed",
+    "body": "My package has not arrived. Can you check the delivery?",
+    "order_id": "A123",
+    "expected_category": "shipping",
+    "expected_policy_topic": "shipping"
+  },
+  {
+    "ticket_id": "E003",
+    "subject": "Application crashing",
+    "body": "The application crashes whenever I try to open it.",
+    "expected_category": "bug",
+    "expected_policy_topic": null
+  },
+  {
+    "ticket_id": "E004",
+    "subject": "Payment charged twice",
+    "body": "I was charged twice for a single purchase.",
+    "expected_category": "billing",
+    "expected_policy_topic": "refund"
+  },
+  {
+    "ticket_id": "E005",
+    "subject": "Cancel my order",
+    "body": "I want to cancel my order before it ships.",
+    "order_id": "A124",
+    "expected_category": "other",
+    "expected_policy_topic": "cancellation"
+  },
+  {
+    "ticket_id": "E006",
+    "subject": "Return a product",
+    "body": "I would like to return an unused product in its original packaging.",
+    "expected_category": "other",
+    "expected_policy_topic": "return"
+  },
+  {
+    "ticket_id": "E007",
+    "subject": "Login error",
+    "body": "I am unable to log in because the website shows an error.",
+    "expected_category": "bug",
+    "expected_policy_topic": null
+  },
+  {
+    "ticket_id": "E008",
+    "subject": "Refund eligibility",
+    "body": "My delivered order is eligible for a refund review. What are the conditions?",
+    "order_id": "A125",
+    "expected_category": "billing",
+    "expected_policy_topic": "refund"
+  },
+  {
+    "ticket_id": "E009",
+    "subject": "Payment escalation",
+    "body": "I have a payment problem and need help resolving this transaction.",
+    "expected_category": "billing",
+    "expected_policy_topic": "escalation"
+  },
+  {
+    "ticket_id": "E010",
+    "subject": "General enquiry",
+    "body": "I would like to know more about your customer support services.",
+    "expected_category": "other",
+    "expected_policy_topic": null
+  },
+  {
+    "ticket_id": "E011",
+    "subject": "Payment and login problem",
+    "body": "I was charged twice and cannot log in to check my transaction.",
+    "expected_category": "billing",
+    "expected_policy_topic": "escalation"
+  }
+]
