@@ -1,0 +1,16 @@
+COMPANY ORDER CANCELLATION POLICY
+
+1. Customers may request cancellation before an order
+   has been shipped.
+
+2. Cancellation is not guaranteed once an order has
+   entered the shipping process.
+
+3. Shipped orders cannot be cancelled through the
+   standard cancellation process.
+
+4. Customers with shipped orders should be guided to
+   the return policy.
+
+5. The AI agent must not claim an order was cancelled
+   unless the cancellation is confirmed.

@@ -1,17 +1,22 @@
 
 import os
 import json
+import time
 from pathlib import Path
 
-from groq import Groq
+from groq import Groq, RateLimitError
 from dotenv import load_dotenv
+
+from knowledge_base import search_policy_docs
 
 
 # ==========================================
 # CONFIGURATION
 # ==========================================
 
-load_dotenv(dotenv_path=Path(__file__).with_name(".env"))
+BASE_DIR = Path(__file__).parent
+
+load_dotenv(dotenv_path=BASE_DIR / ".env")
 
 api_key = os.getenv("GROQ_API_KEY")
 
@@ -21,7 +26,11 @@ if not api_key:
 client = Groq(api_key=api_key)
 
 MODEL = "openai/gpt-oss-120b"
+
 MAX_TOOL_ROUNDS = 5
+MAX_API_RETRIES = 3
+MAX_POLICY_CHUNKS = 2
+POLICY_SIMILARITY_THRESHOLD = 0.35
 
 
 # ==========================================
@@ -29,12 +38,30 @@ MAX_TOOL_ROUNDS = 5
 # ==========================================
 
 orders = {
-    "A123": {"status": "Shipped", "delivery": "26 December"},
-    "A124": {"status": "Processing", "delivery": "28 December"},
-    "A125": {"status": "Delivered", "delivery": "22 December"},
-    "A126": {"status": "Out for delivery", "delivery": "24 December"},
-    "A127": {"status": "Cancelled", "delivery": "N/A"},
-    "A128": {"status": "Packed", "delivery": "27 December"},
+    "A123": {
+        "status": "Shipped",
+        "expected_delivery": "26 December 2026"
+    },
+    "A124": {
+        "status": "Processing",
+        "expected_delivery": "28 December 2026"
+    },
+    "A125": {
+        "status": "Delivered",
+        "expected_delivery": "22 December 2026"
+    },
+    "A126": {
+        "status": "Out for delivery",
+        "expected_delivery": "24 December 2026"
+    },
+    "A127": {
+        "status": "Cancelled",
+        "expected_delivery": "N/A"
+    },
+    "A128": {
+        "status": "Packed",
+        "expected_delivery": "27 December 2026"
+    }
 }
 
 
@@ -42,19 +69,21 @@ orders = {
 # TOOL 1: LOOKUP ORDER STATUS
 # ==========================================
 
-def lookup_order_status(order_id: str) -> dict:
+def lookup_order_status(order_id):
 
-    if order_id not in orders:
+    order = orders.get(order_id)
+
+    if not order:
         return {
-            "order_id": order_id,
-            "status": "Not found",
-            "delivery": "Unknown"
+            "found": False,
+            "message": "Order ID not found."
         }
 
     return {
+        "found": True,
         "order_id": order_id,
-        "status": orders[order_id]["status"],
-        "delivery": orders[order_id]["delivery"]
+        "status": order["status"],
+        "expected_delivery": order["expected_delivery"]
     }
 
 
@@ -62,75 +91,147 @@ def lookup_order_status(order_id: str) -> dict:
 # TOOL 2: CLASSIFY TICKET CATEGORY
 # ==========================================
 
-def classify_ticket_category(text: str) -> str:
+def classify_ticket_category(text):
 
     text = text.lower()
 
-    # Bug-related keywords
     bug_keywords = [
-        "crash", "bug", "error", "login",
-        "not working", "unable to log",
-        "application", "website problem"
+        "crash",
+        "crashing",
+        "bug",
+        "error",
+        "login",
+        "not working",
+        "unable to log",
+        "application",
+        "website problem"
     ]
 
-    # Shipping-related keywords
     shipping_keywords = [
-        "delivery", "shipping", "package",
-        "tracking", "address", "shipment",
-        "not arrived", "where is my order"
+        "delivery",
+        "shipping",
+        "package",
+        "tracking",
+        "address",
+        "shipment",
+        "not arrived",
+        "where is my order"
     ]
 
-    # Billing-related keywords
     billing_keywords = [
-        "refund", "payment", "charged",
-        "billing", "money", "transaction",
-        "duplicate charge", "double charged"
+        "refund",
+        "payment",
+        "charged",
+        "billing",
+        "money",
+        "transaction",
+        "duplicate charge",
+        "double charged"
     ]
 
     if any(word in text for word in bug_keywords):
         return "bug"
 
-    elif any(word in text for word in shipping_keywords):
+    if any(word in text for word in shipping_keywords):
         return "shipping"
 
-    elif any(word in text for word in billing_keywords):
+    if any(word in text for word in billing_keywords):
         return "billing"
 
-    else:
-        # Includes cancellation and general product questions
-        return "other"
+    return "other"
 
 
 # ==========================================
 # TOOL 3: CHECK REFUND ELIGIBILITY
 # ==========================================
 
-def check_refund_eligibility(order_id: str) -> dict:
+def check_refund_eligibility(order_id):
 
-    if order_id not in orders:
+    order = orders.get(order_id)
+
+    if not order:
         return {
-            "order_id": order_id,
-            "eligible": False,
-            "reason": "Order not found"
+            "found": False,
+            "eligible_for_review": False,
+            "message": "Order ID not found."
         }
 
-    order_status = orders[order_id]["status"]
+    if order["status"] == "Delivered":
 
-    if order_status == "Delivered":
         return {
+            "found": True,
             "order_id": order_id,
-            "eligible": True,
-            "reason": "Delivered order qualifies under the demo refund policy"
+            "eligible_for_review": True,
+            "message": (
+                "Order is marked as delivered. "
+                "It may be submitted for refund review. "
+                "This is not refund approval."
+            )
         }
 
     return {
+        "found": True,
         "order_id": order_id,
-        "eligible": False,
-        "reason": (
-            f"Order status is {order_status}. "
-            "Only delivered orders qualify under the demo policy."
+        "eligible_for_review": False,
+        "message": (
+            "The order is not marked as delivered. "
+            "This tool cannot approve or process a refund."
         )
     }
+
+
+# ==========================================
+# TOOL 4: SEARCH POLICY DOCUMENTS
+# ==========================================
+
+def search_policy_tool(query, top_k=MAX_POLICY_CHUNKS):
+
+    try:
+
+        top_k = min(
+            max(int(top_k), 1),
+            MAX_POLICY_CHUNKS
+        )
+
+        results = search_policy_docs(
+            query,
+            top_k=top_k
+        )
+
+        relevant_chunks = []
+
+        for result in results:
+
+            if result["score"] >= POLICY_SIMILARITY_THRESHOLD:
+
+                relevant_chunks.append({
+                    "source": result["source"],
+                    "chunk_id": result["chunk_id"],
+                    "similarity": round(result["score"], 4),
+                    "text": result["text"]
+                })
+
+        if not relevant_chunks:
+
+            return {
+                "found": False,
+                "message": (
+                    "No sufficiently relevant policy information "
+                    "was found. Do not guess or invent a policy."
+                )
+            }
+
+        return {
+            "found": True,
+            "results": relevant_chunks
+        }
+
+    except Exception as error:
+
+        return {
+            "found": False,
+            "message": f"Policy search failed: {str(error)}"
+        }
 
 
 # ==========================================
@@ -143,13 +244,13 @@ tools = [
         "type": "function",
         "function": {
             "name": "lookup_order_status",
-            "description": "Check the status and expected delivery date of an order.",
+            "description": "Check an order's status and expected delivery date.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "order_id": {
                         "type": "string",
-                        "description": "The customer's order ID"
+                        "description": "Customer order ID"
                     }
                 },
                 "required": ["order_id"]
@@ -163,9 +264,7 @@ tools = [
             "name": "classify_ticket_category",
             "description": (
                 "Classify a support ticket into exactly one category: "
-                "billing, shipping, bug, or other. "
-                "Cancellation requests and general product questions "
-                "belong to other."
+                "billing, shipping, bug, or other."
             ),
             "parameters": {
                 "type": "object",
@@ -185,19 +284,44 @@ tools = [
         "function": {
             "name": "check_refund_eligibility",
             "description": (
-                "Check whether an order qualifies under the demo refund policy. "
-                "Use this for new refund or return eligibility requests, "
-                "not for checking whether an already-approved refund was paid."
+                "Check preliminary eligibility for a refund review. "
+                "This tool does not approve or process refunds."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "order_id": {
                         "type": "string",
-                        "description": "The customer's order ID"
+                        "description": "Customer order ID"
                     }
                 },
                 "required": ["order_id"]
+            }
+        }
+    },
+
+    {
+        "type": "function",
+        "function": {
+            "name": "search_policy_docs",
+            "description": (
+                "Search company policy documents for refund, return, "
+                "shipping, cancellation, payment and escalation rules. "
+                "Use this before answering policy questions."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Policy search query"
+                    },
+                    "top_k": {
+                        "type": "integer",
+                        "description": "Number of policy chunks to retrieve"
+                    }
+                },
+                "required": ["query"]
             }
         }
     }
@@ -206,184 +330,340 @@ tools = [
 
 
 # ==========================================
-# TOOL EXECUTION
-# ==========================================
-
-def execute_tool(function_name: str, arguments: dict):
-
-    if function_name == "lookup_order_status":
-        return lookup_order_status(**arguments)
-
-    elif function_name == "classify_ticket_category":
-        return classify_ticket_category(**arguments)
-
-    elif function_name == "check_refund_eligibility":
-        return check_refund_eligibility(**arguments)
-
-    else:
-        return {"error": "Unknown tool requested"}
-
-
-# ==========================================
 # SYSTEM PROMPT
 # ==========================================
 
-system_prompt = """
-You are TicketPilot, an AI customer support ticket triage agent.
+SYSTEM_PROMPT = """
+You are TicketPilot, an AI customer support assistant.
 
-YOUR RESPONSIBILITIES:
+Your job is to analyze customer support tickets,
+use available tools, retrieve company policies,
+and draft accurate customer replies.
 
-1. Classify every ticket using classify_ticket_category.
-2. Use the available tools when relevant.
-3. Check order status when a ticket concerns an order and an order ID is available.
-4. For a new refund or return eligibility request:
-   - First check the order status.
-   - Then check refund eligibility.
-5. For an already-approved refund that has not arrived:
-   - Do not assume why the payment is delayed.
-   - Order lookup cannot confirm whether money was transferred.
-   - Explain that the available tools cannot verify the payment status.
-6. For shipping tickets, check the order status if an order ID is available.
-7. If an order ID is missing, do not invent one.
+TOOL USAGE RULES:
 
-IMPORTANT SAFETY RULES:
+1. Always classify every ticket using
+   classify_ticket_category.
 
-- Never invent product details, warranty periods, prices, or available colours.
-- If product information is unavailable, politely ask the customer for more details.
-- Never claim that a cancellation is impossible unless a verified policy or tool confirms it.
-- Never claim that a refund has been processed.
-- Refund eligibility does not mean a refund has been processed.
-- Never invent reasons for payment or order problems.
-- Do not claim to have changed an address or cancelled an order.
-- Use only information returned by tools or provided in the ticket.
-- If information is unavailable, clearly explain the limitation.
+2. If an order ID is available, use
+   lookup_order_status.
 
-CATEGORY RULES:
+3. If the customer requests a refund, use
+   check_refund_eligibility when an order ID is available.
 
-- billing: payment, charges, refunds and transactions.
-- shipping: delivery, tracking, packages and shipping addresses.
-- bug: application crashes, login problems and technical errors.
-- other: cancellations, product information and general questions.
+4. Before drafting a reply involving refunds, returns,
+   shipping rules, delivery deadlines, cancellation rules,
+   or company policy, use search_policy_docs.
 
-FINAL RESPONSE:
+5. Use the actual policy information returned by
+   search_policy_docs.
 
-Provide:
-1. The ticket category.
-2. A polite, professional customer reply.
-3. Only verified information.
+6. Cite policy information using the exact source filename
+   and chunk ID returned by the tool.
+
+7. Never invent company policies, refund timelines,
+   warranty periods, delivery promises, or eligibility rules.
+
+8. If the policy search returns found=false,
+   clearly tell the customer that the policy information
+   could not be confirmed.
+
+9. Do not claim that a refund has been approved or processed.
+
+10. Do not claim that a case has been escalated or forwarded.
+
+11. Do not claim that an address has been changed
+    or an order has been cancelled.
+
+12. Refund eligibility is not refund approval.
+
+13. If the available information is insufficient,
+    explain what needs to be confirmed.
+
+14. Never invent product details, prices, colours,
+    warranty information, or website features.
+
+15. Keep replies professional, polite, and understandable.
+
+16. Use multiple tools when necessary.
+
+17. Do not make promises that the available tools
+    cannot actually perform.
+
+STRICT FACTUAL SAFETY RULES:
+
+18. Never say that you will forward, escalate, submit,
+    record, investigate, or initiate a request unless
+    an available tool actually performs that action.
+
+19. Never invent website features, product pages,
+    catalogues, colour availability, or support procedures.
+
+20. If a policy is not found, explicitly state that
+    the information cannot be confirmed from the
+    available company policy documents.
+
+21. Do not use unrelated retrieved policy chunks
+    to answer a question.
+
+22. Do not promise future updates or actions by
+    another team unless confirmed by an available tool.
+
+23. Only describe actions that have actually been
+    completed by the tools.
+
+24. Never treat a similarity match as proof that
+    a policy exists. Check whether the retrieved
+    text actually answers the customer's question.
+
+25. If the exact information is unavailable,
+    say that you cannot confirm it.
+
+26. Never claim that a tracking portal, website feature,
+    or support process exists unless a tool or policy
+    explicitly confirms it.
+
+REPLY FORMAT:
+
+Dear Customer,
+
+[Write a helpful response based on verified information.]
+
+[Explain any information that cannot be confirmed.]
+
+Best regards,
+TicketPilot Support Team
+
+Policy Sources Used:
+[List exact source filenames and chunk IDs used.
+If no policy chunks were used, write None.]
 """
 
 
 # ==========================================
-# MULTI-TOOL AGENT
+# GROQ API CALL WITH RETRY
+# ==========================================
+
+def call_groq(messages, tool_choice="auto"):
+
+    for attempt in range(MAX_API_RETRIES):
+
+        try:
+
+            return client.chat.completions.create(
+                model=MODEL,
+                messages=messages,
+                tools=tools,
+                tool_choice=tool_choice
+            )
+
+        except RateLimitError as error:
+
+            error_message = str(error).lower()
+
+            if (
+                "requests per day" in error_message
+                or "rpd" in error_message
+            ):
+
+                print(
+                    "\nDaily Groq request limit reached. "
+                    "Please try again after the limit resets."
+                )
+
+                raise
+
+            if attempt == MAX_API_RETRIES - 1:
+                raise
+
+            print(
+                "\nTemporary rate limit. Waiting 60 seconds..."
+            )
+
+            time.sleep(60)
+
+
+# ==========================================
+# TOOL EXECUTION
+# ==========================================
+
+def execute_tool(tool_name, arguments):
+
+    if tool_name == "lookup_order_status":
+
+        return lookup_order_status(
+            arguments["order_id"]
+        )
+
+    elif tool_name == "classify_ticket_category":
+
+        return {
+            "category": classify_ticket_category(
+                arguments["text"]
+            )
+        }
+
+    elif tool_name == "check_refund_eligibility":
+
+        return check_refund_eligibility(
+            arguments["order_id"]
+        )
+
+    elif tool_name == "search_policy_docs":
+
+        return search_policy_tool(
+            arguments["query"],
+            arguments.get("top_k", MAX_POLICY_CHUNKS)
+        )
+
+    return {
+        "error": "Unknown tool requested."
+    }
+
+
+# ==========================================
+# MULTI-TURN AGENT LOOP
 # ==========================================
 
 def run_agent(ticket):
 
-    print("\n" + "=" * 55)
-    print(f"PROCESSING TICKET: {ticket['ticket_id']}")
-    print("=" * 55)
+    subject = ticket.get("subject", "")
+    body = ticket.get("body", "")
+    order_id = ticket.get("order_id")
 
-    ticket_text = f"""
-Subject: {ticket['subject']}
-Message: {ticket['body']}
-Customer Email: {ticket['customer_email']}
-Order ID: {ticket.get('order_id') or 'Not provided'}
-"""
+    ticket_text = (
+        f"Ticket ID: {ticket.get('ticket_id', 'Unknown')}\n"
+        f"Subject: {subject}\n"
+        f"Message: {body}\n"
+        f"Customer Email: {ticket.get('customer_email', 'Not provided')}\n"
+        f"Order ID: {order_id if order_id else 'Not provided'}"
+    )
 
     messages = [
         {
             "role": "system",
-            "content": system_prompt
+            "content": SYSTEM_PROMPT
         },
         {
             "role": "user",
-            "content": ticket_text
+            "content": (
+                "Analyze this support ticket. Use the appropriate "
+                "tools before drafting your reply.\n\n"
+                + ticket_text
+            )
         }
     ]
 
     tools_called = []
-    total_rounds = 0
-    final_answer = None
+    policy_sources_used = []
 
-    # --------------------------------------
-    # MULTI-TURN TOOL CALLING LOOP
-    # --------------------------------------
+    final_answer = None
 
     for round_number in range(1, MAX_TOOL_ROUNDS + 1):
 
         print(f"\n--- TOOL ROUND {round_number} ---")
 
-        response = client.chat.completions.create(
-            model=MODEL,
-            messages=messages,
-            tools=tools,
-            tool_choice="auto"
-        )
+        response = call_groq(messages)
 
-        response_message = response.choices[0].message
+        assistant_message = response.choices[0].message
 
-        # No more tool calls: get final answer
-        if not response_message.tool_calls:
+        if not assistant_message.tool_calls:
 
-            final_answer = response_message.content
+            final_answer = assistant_message.content
             break
 
-        total_rounds += 1
-
         messages.append(
-            response_message.model_dump(exclude_none=True)
+            assistant_message.model_dump(exclude_none=True)
         )
 
-        # Execute every tool requested in this response
-        for tool_call in response_message.tool_calls:
+        for tool_call in assistant_message.tool_calls:
 
-            function_name = tool_call.function.name
+            tool_name = tool_call.function.name
 
-            arguments = json.loads(
-                tool_call.function.arguments
-            )
+            try:
 
-            print(f"\nTOOL CALLED: {function_name}")
-            print(f"ARGUMENTS: {arguments}")
-
-            result = execute_tool(
-                function_name,
-                arguments
-            )
-
-            print(f"TOOL RESULT: {result}")
-
-            tools_called.append(function_name)
-
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tool_call.id,
-                "content": json.dumps(
-                    result,
-                    ensure_ascii=False
+                arguments = json.loads(
+                    tool_call.function.arguments
                 )
-            })
 
-    # --------------------------------------
-    # SAFETY CAP
-    # --------------------------------------
+            except json.JSONDecodeError:
+
+                arguments = {}
+
+            print(f"\nTOOL CALLED: {tool_name}")
+            print("ARGUMENTS:", arguments)
+
+            tools_called.append(tool_name)
+
+            try:
+
+                tool_result = execute_tool(
+                    tool_name,
+                    arguments
+                )
+
+            except Exception as error:
+
+                tool_result = {
+                    "error": str(error)
+                }
+
+            print(
+                "TOOL RESULT:",
+                json.dumps(tool_result, indent=2)
+            )
+
+            if (
+                tool_name == "search_policy_docs"
+                and tool_result.get("found")
+            ):
+
+                for item in tool_result.get("results", []):
+
+                    source_info = {
+                        "source": item["source"],
+                        "chunk_id": item["chunk_id"]
+                    }
+
+                    if source_info not in policy_sources_used:
+
+                        policy_sources_used.append(
+                            source_info
+                        )
+
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tool_call.id,
+                    "content": json.dumps(tool_result)
+                }
+            )
+
+    # ======================================
+    # SAFETY LIMIT
+    # ======================================
 
     if final_answer is None:
 
-        print("\nWARNING: Maximum tool-call rounds reached!")
-        print("Generating final response without additional tools.")
+        print(
+            "\nWARNING: Maximum tool-call rounds reached."
+        )
 
-        messages.append({
-            "role": "user",
-            "content": (
-                "The tool-call limit has been reached. "
-                "Do not request any more tools. "
-                "Provide the best possible response using only "
-                "the information already available. "
-                "Clearly mention any missing information."
-            )
-        })
+        print(
+            "Requesting a final response without more tools."
+        )
+
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "The maximum tool-call limit has been reached. "
+                    "Provide your best response using only the "
+                    "information already available. Do not request "
+                    "additional tools or invent missing information."
+                )
+            }
+        )
 
         final_response = client.chat.completions.create(
             model=MODEL,
@@ -391,32 +671,15 @@ Order ID: {ticket.get('order_id') or 'Not provided'}
             tool_choice="none"
         )
 
-        final_answer = final_response.choices[0].message.content
+        final_answer = (
+            final_response.choices[0].message.content
+        )
 
-    # --------------------------------------
-    # PRINT TICKET SUMMARY
-    # --------------------------------------
-
-    print("\n" + "-" * 55)
-    print(f"TICKET SUMMARY: {ticket['ticket_id']}")
-    print("-" * 55)
-
-    print(f"Customer: {ticket['customer_email']}")
-
-    print("\nTools Called:")
-
-    if tools_called:
-        for tool_name in tools_called:
-            print(f"- {tool_name}")
-    else:
-        print("No tools called.")
-
-    print(f"\nTool Rounds: {total_rounds}")
-
-    print("\nFINAL CATEGORY AND DRAFT REPLY:")
-    print(final_answer)
-
-    print("=" * 55)
+    return {
+        "reply": final_answer,
+        "tools_called": tools_called,
+        "policy_sources": policy_sources_used
+    }
 
 
 # ==========================================
@@ -425,33 +688,123 @@ Order ID: {ticket.get('order_id') or 'Not provided'}
 
 def main():
 
-    print("\n" + "=" * 45)
-    print("       TICKETPILOT SUPPORT AGENT")
-    print("=" * 45)
-
-    tickets_file = Path(__file__).with_name("tickets.json")
+    tickets_file = BASE_DIR / "tickets.json"
 
     if not tickets_file.exists():
-        raise FileNotFoundError("tickets.json was not found.")
 
-    with open(tickets_file, "r", encoding="utf-8") as file:
+        print("Error: tickets.json was not found.")
+        return
+
+    with open(
+        tickets_file,
+        "r",
+        encoding="utf-8"
+    ) as file:
+
         tickets = json.load(file)
 
-    total_tickets = len(tickets)
+    if not tickets:
+
+        print("No tickets found.")
+        return
+
+    print("=" * 55)
+    print("       TICKETPILOT SUPPORT AGENT")
+    print("=" * 55)
+
+    print(f"\nTotal tickets loaded: {len(tickets)}")
+
+    processed_count = 0
+    failed_count = 0
 
     for ticket in tickets:
-        run_agent(ticket)
 
-    print("\n" + "=" * 45)
-    print("        ALL TICKETS PROCESSED")
-    print("=" * 45)
+        print("\n" + "=" * 55)
 
-    print(f"Total Tickets: {total_tickets}")
-    print("\nTicket processing completed.")
+        print(
+            "PROCESSING TICKET:",
+            ticket.get("ticket_id", "Unknown")
+        )
+
+        print("=" * 55)
+
+        try:
+
+            result = run_agent(ticket)
+
+            processed_count += 1
+
+            print("\n" + "-" * 55)
+
+            print("TOOLS CALLED:")
+
+            if result["tools_called"]:
+
+                for tool_name in result["tools_called"]:
+                    print("-", tool_name)
+
+            else:
+                print("None")
+
+            print("\nPOLICY SOURCES USED:")
+
+            if result["policy_sources"]:
+
+                for source in result["policy_sources"]:
+
+                    print(
+                        f"- {source['source']} "
+                        f"({source['chunk_id']})"
+                    )
+
+            else:
+                print("None")
+
+            print("\nDRAFTED CUSTOMER REPLY:")
+
+            print(
+                result["reply"] or "No reply generated."
+            )
+
+            print("-" * 55)
+
+        except RateLimitError:
+
+            failed_count += 1
+
+            print(
+                "\nTicket could not be completed because "
+                "the Groq API rate limit was reached."
+            )
+
+            print(
+                "Stopping the remaining tickets to avoid "
+                "unnecessary API requests."
+            )
+
+            break
+
+        except Exception as error:
+
+            failed_count += 1
+
+            print(
+                "\nERROR PROCESSING TICKET:",
+                ticket.get("ticket_id", "Unknown")
+            )
+
+            print(str(error))
+
+    print("\n" + "=" * 55)
+    print("          TESTING COMPLETED")
+    print("=" * 55)
+
+    print(f"Tickets Processed Successfully: {processed_count}")
+    print(f"Tickets Failed: {failed_count}")
 
 
 # ==========================================
-# START PROGRAM
+# ENTRY POINT
 # ==========================================
 
 if __name__ == "__main__":

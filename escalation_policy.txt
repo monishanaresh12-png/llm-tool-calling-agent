@@ -1,0 +1,17 @@
+COMPANY ESCALATION POLICY
+
+1. Payment deductions without a corresponding order must
+   be escalated to the billing support team.
+
+2. Missing packages should be reviewed by the shipping
+   support team.
+
+3. Disputed refund decisions should be escalated to
+   a human support representative.
+
+4. Cases involving suspected duplicate payments require
+   billing team review.
+
+5. The AI agent must never claim that a case has been
+   escalated unless an escalation action was actually
+   completed.
